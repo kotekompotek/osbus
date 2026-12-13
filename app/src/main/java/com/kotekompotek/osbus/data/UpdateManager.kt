@@ -117,13 +117,18 @@ class UpdateManager(context: Context) {
         )
     }
 
-    fun installDownloaded(apk: File) {
+    fun installDownloaded(apk: File, requireUserAction: Boolean = shouldRequireUserAction()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            installWithPackageInstaller(apk)
+            installWithPackageInstaller(apk, requireUserAction)
         } else {
             installWithSystemIntent(apk)
         }
     }
+
+    private fun shouldRequireUserAction(): Boolean =
+        Build.MANUFACTURER.equals("xiaomi", ignoreCase = true) ||
+            Build.BRAND.equals("xiaomi", ignoreCase = true) ||
+            Build.BRAND.equals("redmi", ignoreCase = true)
 
     private fun installWithSystemIntent(apk: File) {
         val uri = FileProvider.getUriForFile(appContext, appContext.packageName + ".fileprovider", apk)
@@ -134,12 +139,18 @@ class UpdateManager(context: Context) {
         })
     }
 
-    private fun installWithPackageInstaller(apk: File) {
+    private fun installWithPackageInstaller(apk: File, requireUserAction: Boolean) {
         val installer = appContext.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(appContext.packageName)
             setSize(apk.length())
-            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            setRequireUserAction(
+                if (requireUserAction) {
+                    PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                } else {
+                    PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                }
+            )
         }
         val sessionId = installer.createSession(params)
         try {

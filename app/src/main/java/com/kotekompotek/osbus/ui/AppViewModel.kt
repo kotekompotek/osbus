@@ -111,6 +111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var headingSampleCount = 0
     private var refreshJob: Job? = null
     private var pendingUpdateApk: File? = null
+    private var installFallbackTried = false
 
     init {
         viewModelScope.launch {
@@ -195,12 +196,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     PackageInstaller.STATUS_SUCCESS,
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> Unit
                     else -> {
-                        _ui.update {
-                            it.copy(
-                                updateDownloading = false,
-                                updateReadyToInstall = pendingUpdateApk != null,
-                                updateError = "Не удалось установить обновление: ${installErrorText(result.status, result.message)}",
-                            )
+                        val apk = pendingUpdateApk
+                        val canRetryWithUserAction = apk != null &&
+                            !installFallbackTried &&
+                            result.status == PackageInstaller.STATUS_FAILURE_ABORTED &&
+                            result.message?.contains("Permission denied", ignoreCase = true) == true
+                        if (canRetryWithUserAction) {
+                            installFallbackTried = true
+                            _ui.update {
+                                it.copy(
+                                    updateDownloading = false,
+                                    updateReadyToInstall = true,
+                                    updateError = "Прошивка не разрешила скрытую установку. Открываю системное подтверждение…",
+                                )
+                            }
+                            runCatching { updateManager.installDownloaded(apk, requireUserAction = true) }
+                                .onFailure { e ->
+                                    _ui.update {
+                                        it.copy(updateError = "Не удалось открыть установку: ${e.message}")
+                                    }
+                                }
+                        } else {
+                            _ui.update {
+                                it.copy(
+                                    updateDownloading = false,
+                                    updateReadyToInstall = pendingUpdateApk != null,
+                                    updateError = "Не удалось установить обновление: ${installErrorText(result.status, result.message)}",
+                                )
+                            }
                         }
                     }
                 }
@@ -350,6 +373,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { state -> state.copy(updateProgress = percent) }
                 }
                 pendingUpdateApk = apk
+                installFallbackTried = false
                 val canInstall = updateManager.canInstall()
                 _ui.update {
                     it.copy(
@@ -364,6 +388,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 pendingUpdateApk = null
+                installFallbackTried = false
                 _ui.update {
                     it.copy(
                         updateDownloading = false,
