@@ -17,7 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
@@ -67,6 +70,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
+                    Lifecycle.Event.ON_RESUME -> vm.onHostResumed()
                     else -> {}
                 }
             }
@@ -104,21 +108,57 @@ fun AppRoot(vm: AppViewModel) {
 
             val updateInfo = state.updateInfo
             if (updateInfo != null && !state.updateDismissed) {
+                val versionLine = "Доступна версия ${updateInfo.versionName} (${updateInfo.versionCode})."
+                val releaseNotes = if (updateInfo.notes.isNotBlank()) "\n\n" + updateInfo.notes.take(500) else ""
+                val title = when {
+                    state.updateNeedsPermission -> "Нужно разрешение"
+                    state.updateReadyToInstall -> "Обновление скачано"
+                    else -> "Обновление OSBus"
+                }
+                val message = when {
+                    state.updateDownloading ->
+                        versionLine + "\n\nСкачивание обновления: ${state.updateProgress}%\nПосле скачивания установка начнётся автоматически."
+                    state.updateNeedsPermission ->
+                        "Android требует разрешить установку приложений из OSBus.\n\n" +
+                            "На открывшемся экране нажмите переключатель «Разрешить установку из этого источника» и вернитесь назад. " +
+                            "OSBus сам продолжит установку уже скачанного обновления — скачивать заново не придётся."
+                    state.updateReadyToInstall ->
+                        versionLine + "\n\nОбновление уже скачано. Нажмите «Установить» и подтвердите установку в системном окне Android."
+                    else -> versionLine + releaseNotes
+                }
                 AlertDialog(
                     onDismissRequest = { vm.dismissUpdate() },
-                    title = { Text("Обновление OSBus") },
+                    title = { Text(title) },
                     text = {
-                        Text(
-                            "Доступна версия ${updateInfo.versionName} (${updateInfo.versionCode})." +
-                                if (updateInfo.notes.isNotBlank()) "\n\n" + updateInfo.notes.take(700) else ""
-                        )
+                        Column {
+                            if (state.updateDownloading) {
+                                LinearProgressIndicator(
+                                    progress = { state.updateProgress / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Text(message)
+                        }
                     },
                     confirmButton = {
                         TextButton(
-                            onClick = { vm.downloadUpdate() },
+                            onClick = {
+                                when {
+                                    state.updateNeedsPermission -> vm.openUpdatePermissionSettings()
+                                    state.updateReadyToInstall -> vm.installDownloadedUpdate()
+                                    else -> vm.downloadUpdate()
+                                }
+                            },
                             enabled = !state.updateDownloading,
                         ) {
-                            Text(if (state.updateDownloading) "Скачивание…" else "Обновить")
+                            Text(
+                                when {
+                                    state.updateDownloading -> "Скачивание… ${state.updateProgress}%"
+                                    state.updateNeedsPermission -> "Открыть настройки"
+                                    state.updateReadyToInstall -> "Установить"
+                                    else -> "Обновить"
+                                }
+                            )
                         }
                     },
                     dismissButton = {

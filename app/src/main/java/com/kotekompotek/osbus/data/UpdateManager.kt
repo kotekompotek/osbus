@@ -58,30 +58,78 @@ class UpdateManager(context: Context) {
         )
     }
 
-    suspend fun download(info: UpdateInfo): File = withContext(Dispatchers.IO) {
+    suspend fun download(
+        info: UpdateInfo,
+        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
+    ): File = withContext(Dispatchers.IO) {
         val dir = File(appContext.filesDir, "updates").apply { mkdirs() }
-        val out = File(dir, "osbus-update.apk")
+        val out = downloadedFile(info)
+        val tmp = File(dir, out.name + ".part")
+        tmp.delete()
         val conn = get(info.apkUrl)
         if (conn.responseCode !in 200..299) throw java.io.IOException("Download HTTP ${conn.responseCode}")
+        val total = conn.contentLengthLong
+        var downloaded = 0L
         conn.inputStream.use { input ->
-            FileOutputStream(out).use { output -> input.copyTo(output) }
+            FileOutputStream(tmp).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    output.write(buffer, 0, n)
+                    downloaded += n
+                    val percent = if (total > 0) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+                    onProgress(percent, downloaded, total)
+                }
+            }
         }
         conn.disconnect()
+        if (total > 0 && downloaded != total) {
+            tmp.delete()
+            throw java.io.IOException("APK downloaded incompletely")
+        }
+        out.delete()
+        if (!tmp.renameTo(out)) {
+            tmp.delete()
+            throw java.io.IOException("Could not store downloaded APK")
+        }
+        onProgress(100, downloaded, total)
         out
     }
 
-    fun install(apk: File) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
-            appContext.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${appContext.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        }
+    fun cachedDownload(info: UpdateInfo): File? =
+        downloadedFile(info).takeIf { it.isFile && it.length() > 0L }
+
+    private fun downloadedFile(info: UpdateInfo): File =
+        File(File(appContext.filesDir, "updates"), "osbus-${info.versionCode}.apk")
+
+    fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || appContext.packageManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings() {
+        appContext.startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${appContext.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun installDownloaded(apk: File) {
         val uri = FileProvider.getUriForFile(appContext, appContext.packageName + ".fileprovider", apk)
         appContext.startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
             setData(uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
         })
+    }
+
+    fun install(apk: File) {
+        if (!canInstall()) {
+            openInstallPermissionSettings()
+            return
+        }
+        installDownloaded(apk)
     }
 
     private fun get(url: String): HttpURLConnection =

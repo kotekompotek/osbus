@@ -23,6 +23,7 @@ import com.kotekompotek.osbus.data.TrackedRouteList
 import com.kotekompotek.osbus.data.UpdateInfo
 import com.kotekompotek.osbus.data.UpdateManager
 import com.kotekompotek.osbus.data.detectCity
+import java.io.File
 
 import android.util.Log
 import android.hardware.Sensor
@@ -79,6 +80,9 @@ data class UiState(
     val updateInfo: UpdateInfo? = null,
     val updateChecking: Boolean = false,
     val updateDownloading: Boolean = false,
+    val updateProgress: Int = 0,
+    val updateNeedsPermission: Boolean = false,
+    val updateReadyToInstall: Boolean = false,
     val updateDismissed: Boolean = false,
     val updateError: String? = null,
 )
@@ -102,6 +106,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val smoothedHeading = floatArrayOf(0f)
     private var headingSampleCount = 0
     private var refreshJob: Job? = null
+    private var pendingUpdateApk: File? = null
 
     init {
         viewModelScope.launch {
@@ -297,15 +302,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val info = _ui.value.updateInfo ?: return
         if (_ui.value.updateDownloading) return
         viewModelScope.launch {
-            _ui.update { it.copy(updateDownloading = true, updateError = null) }
-            runCatching {
-                val apk = updateManager.download(info)
-                updateManager.install(apk)
-            }.onSuccess {
-                _ui.update { it.copy(updateDownloading = false, updateInfo = null) }
-            }.onFailure { e ->
-                _ui.update { it.copy(updateDownloading = false, updateError = "Ошибка обновления: ${e.message}") }
+            _ui.update {
+                it.copy(
+                    updateDownloading = true,
+                    updateProgress = 0,
+                    updateNeedsPermission = false,
+                    updateReadyToInstall = false,
+                    updateError = null,
+                )
             }
+            try {
+                val apk = updateManager.cachedDownload(info) ?: updateManager.download(info) { percent, _, _ ->
+                    _ui.update { state -> state.copy(updateProgress = percent) }
+                }
+                pendingUpdateApk = apk
+                val canInstall = updateManager.canInstall()
+                _ui.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateProgress = 100,
+                        updateNeedsPermission = !canInstall,
+                        updateReadyToInstall = true,
+                    )
+                }
+                if (canInstall) {
+                    updateManager.installDownloaded(apk)
+                }
+            } catch (e: Exception) {
+                pendingUpdateApk = null
+                _ui.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateNeedsPermission = false,
+                        updateReadyToInstall = false,
+                        updateError = "Ошибка обновления: ${e.message}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val apk = pendingUpdateApk ?: return
+        if (updateManager.canInstall()) {
+            _ui.update { it.copy(updateNeedsPermission = false) }
+            updateManager.installDownloaded(apk)
+        } else {
+            openUpdatePermissionSettings()
+        }
+    }
+
+    fun openUpdatePermissionSettings() {
+        _ui.update { it.copy(updateNeedsPermission = true) }
+        updateManager.openInstallPermissionSettings()
+    }
+
+    fun onHostResumed() {
+        val apk = pendingUpdateApk ?: return
+        if (_ui.value.updateNeedsPermission && updateManager.canInstall()) {
+            _ui.update { it.copy(updateNeedsPermission = false) }
+            updateManager.installDownloaded(apk)
         }
     }
 
