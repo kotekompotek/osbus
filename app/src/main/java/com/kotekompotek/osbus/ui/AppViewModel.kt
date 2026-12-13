@@ -31,6 +31,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 
 data class Focus(
     val lat: Double,
@@ -279,6 +281,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(updateChecking = true, updateError = null) }
             val result = runCatching { updateManager.check() }
             result.onSuccess { info ->
+                Log.d("OSBusUpdate", "check manual=$manual result=${info?.versionName}/${info?.versionCode}")
                 _ui.update {
                     it.copy(
                         updateChecking = false,
@@ -288,6 +291,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }.onFailure { e ->
+                Log.e("OSBusUpdate", "check failed manual=$manual", e)
                 _ui.update {
                     it.copy(
                         updateChecking = false,
@@ -363,6 +367,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(updateNeedsPermission = false) }
             updateManager.installDownloaded(apk)
         }
+    }
+
+    fun openExternalUrl(url: String) {
+        if (!url.startsWith("https://")) return
+        getApplication<Application>().startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     fun dismissUpdate() {

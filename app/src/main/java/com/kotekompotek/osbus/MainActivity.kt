@@ -16,10 +16,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
@@ -109,7 +113,15 @@ fun AppRoot(vm: AppViewModel) {
             val updateInfo = state.updateInfo
             if (updateInfo != null && !state.updateDismissed) {
                 val versionLine = "Доступна версия ${updateInfo.versionName} (${updateInfo.versionCode})."
-                val releaseNotes = if (updateInfo.notes.isNotBlank()) "\n\n" + updateInfo.notes.take(500) else ""
+                val changelogLine = updateInfo.notes.lines().firstOrNull { it.contains("Full Changelog") }
+                val changelogUrl = changelogLine
+                    ?.let { Regex("https?://\\S+").find(it)?.value }
+                    ?: updateInfo.releaseUrl
+                val visibleNotes = updateInfo.notes.lines()
+                    .filterNot { it.contains("Full Changelog") }
+                    .joinToString("\n")
+                    .trim()
+                val releaseNotes = if (visibleNotes.isNotBlank()) "\n\n" + visibleNotes.take(500) else ""
                 val title = when {
                     state.updateNeedsPermission -> "Нужно разрешение"
                     state.updateReadyToInstall -> "Обновление скачано"
@@ -121,9 +133,9 @@ fun AppRoot(vm: AppViewModel) {
                     state.updateNeedsPermission ->
                         "Android требует разрешить установку приложений из OSBus.\n\n" +
                             "На открывшемся экране нажмите переключатель «Разрешить установку из этого источника» и вернитесь назад. " +
-                            "OSBus сам продолжит установку уже скачанного обновления — скачивать заново не придётся."
+                            "Затем вернитесь в OSBus — установка продолжится автоматически. На Xiaomi/MIUI может дополнительно появиться предупреждение: отметьте «Я осознаю возможные риски» и нажмите OK."
                     state.updateReadyToInstall ->
-                        versionLine + "\n\nОбновление уже скачано. Нажмите «Установить» и подтвердите установку в системном окне Android."
+                        versionLine + "\n\nОбновление уже скачано. Нажмите «Установить» и подтвердите установку в системном окне Android. Если Play Защита предложит проверку, выберите «Проверить» и дождитесь результата."
                     else -> versionLine + releaseNotes
                 }
                 AlertDialog(
@@ -138,6 +150,16 @@ fun AppRoot(vm: AppViewModel) {
                                 )
                             }
                             Text(message)
+                            if (!state.updateDownloading && changelogUrl.isNotBlank()) {
+                                Text(
+                                    "Открыть changelog",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textDecoration = TextDecoration.Underline,
+                                    modifier = Modifier
+                                        .padding(top = 10.dp)
+                                        .clickable { vm.openExternalUrl(changelogUrl) },
+                                )
+                            }
                         }
                     },
                     confirmButton = {
