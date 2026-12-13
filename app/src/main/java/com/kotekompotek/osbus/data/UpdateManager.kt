@@ -1,7 +1,9 @@
 package com.kotekompotek.osbus.data
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -116,12 +118,55 @@ class UpdateManager(context: Context) {
     }
 
     fun installDownloaded(apk: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            installWithPackageInstaller(apk)
+        } else {
+            installWithSystemIntent(apk)
+        }
+    }
+
+    private fun installWithSystemIntent(apk: File) {
         val uri = FileProvider.getUriForFile(appContext, appContext.packageName + ".fileprovider", apk)
         appContext.startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
             setData(uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
         })
+    }
+
+    private fun installWithPackageInstaller(apk: File) {
+        val installer = appContext.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(appContext.packageName)
+            setSize(apk.length())
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("base.apk", 0L, apk.length()).use { output ->
+                    apk.inputStream().use { input ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                    session.fsync(output)
+                }
+
+                val statusIntent = Intent(appContext, UpdateInstallReceiver::class.java).apply {
+                    action = UpdateInstallReceiver.ACTION_STATUS
+                    `package` = appContext.packageName
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    appContext,
+                    sessionId,
+                    statusIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(pendingIntent.intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        }
     }
 
     fun install(apk: File) {

@@ -1,6 +1,7 @@
 package com.kotekompotek.osbus.ui
 
 import android.app.Application
+import android.content.pm.PackageInstaller
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import com.kotekompotek.osbus.data.StopArrivalRow
 import com.kotekompotek.osbus.data.ThemeMode
 import com.kotekompotek.osbus.data.TrackedRouteList
 import com.kotekompotek.osbus.data.UpdateInfo
+import com.kotekompotek.osbus.data.UpdateInstallEvents
 import com.kotekompotek.osbus.data.UpdateManager
 import com.kotekompotek.osbus.data.detectCity
 import java.io.File
@@ -188,6 +190,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            UpdateInstallEvents.results.collect { result ->
+                when (result.status) {
+                    PackageInstaller.STATUS_SUCCESS,
+                    PackageInstaller.STATUS_PENDING_USER_ACTION -> Unit
+                    else -> {
+                        _ui.update {
+                            it.copy(
+                                updateDownloading = false,
+                                updateReadyToInstall = pendingUpdateApk != null,
+                                updateError = "Не удалось установить обновление: ${installErrorText(result.status, result.message)}",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             delay(5_000)
             checkForUpdates(manual = false)
         }
@@ -274,6 +293,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setToken(t: String) {
         viewModelScope.launch { settings.setToken(t) }
     }
+
+    private fun installErrorText(status: Int, systemMessage: String?): String =
+        when (status) {
+            PackageInstaller.STATUS_FAILURE_ABORTED -> "установка отменена"
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android заблокировал установку"
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> "конфликт с уже установленным пакетом"
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "эта версия несовместима с устройством"
+            PackageInstaller.STATUS_FAILURE_INVALID -> "скачанный APK повреждён"
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "недостаточно свободной памяти"
+            else -> systemMessage ?: "код ошибки $status"
+        }
 
     fun checkForUpdates(manual: Boolean = true) {
         if (_ui.value.updateChecking || _ui.value.updateDownloading) return
