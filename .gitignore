@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+gradle_*.log
+.last_apk_hash
+app/.last_apk_hash
+*.keystore
+*.jks
+osbus-signing.properties
